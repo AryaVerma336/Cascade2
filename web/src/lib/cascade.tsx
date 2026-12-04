@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { PublicClient } from "viem";
 import { usePublicClient } from "wagmi";
 import { CHAIN_ID, POLL_MS, STEP_MS } from "./env";
-import { CASCADE_EVENTS, cascadeAddresses, loadHistory, normalizeLogs, type ChainLog } from "./history";
+import { CASCADE_EVENTS, cascadeAddresses, loadHistory, logArgNumber, normalizeLogs, type ChainLog } from "./history";
 import { loadSnapshot, type Snapshot } from "./snapshot";
 
 export type PulseTone = "critical" | "trigger" | "claim" | "success" | "info";
@@ -47,14 +47,15 @@ export const watchEdgeId = (sourceOwner: number, owner: number) => `watch-${sour
 
 /** State a commitment was in BEFORE `log` (derived from the event itself, so it is race-free). */
 function priorState(log: ChainLog, snap?: Snapshot): number {
-  const id = Number(log.args.id);
+  const id = logArgNumber(log, "id");
+  if (id === undefined) return State.ACTIVE;
   const c = snap?.commitments.find((x) => x.id === id);
   switch (log.eventName) {
     case "CommitmentCreated":
     case "CommitmentTriggered":
       return State.ACTIVE;
     case "ClaimSubmitted": {
-      const idx = Number(log.args.claimIdx);
+      const idx = logArgNumber(log, "claimIdx") ?? -1;
       const otherPending = c?.claims.some((cl) => cl.idx < idx && cl.status === ClaimStatus.PENDING);
       return otherPending ? State.CLAIMED : State.TRIGGERED;
     }
@@ -112,14 +113,15 @@ export function CascadeProvider({ deployment, children }: { deployment: Deployme
   const applyStep = useCallback(
     (log: ChainLog) => {
       const snap = snapRef.current;
-      const id = log.args.id !== undefined ? Number(log.args.id) : undefined;
+      const id = logArgNumber(log, "id");
       const c = id !== undefined ? snap?.commitments.find((x) => x.id === id) : undefined;
-      const owner = log.eventName === "CommitmentCreated" ? Number(log.args.ownerProject) : c?.ownerProject;
+      const owner = log.eventName === "CommitmentCreated" ? logArgNumber(log, "ownerProject") : c?.ownerProject;
       const set = (s: number) => id !== undefined && setOverrides((o) => ({ ...o, [id]: s }));
 
       switch (log.eventName) {
         case "EventAttested":
-          pulse(Number(log.args.projectId), "critical");
+          const projectId = logArgNumber(log, "projectId");
+          if (projectId !== undefined) pulse(projectId, "critical");
           break;
         case "CommitmentCreated":
           set(State.ACTIVE);
@@ -179,8 +181,9 @@ export function CascadeProvider({ deployment, children }: { deployment: Deployme
       setOverrides((o) => {
         const next = { ...o };
         for (const l of logs) {
-          if (l.args.id === undefined || l.eventName === "EventAttested") continue;
-          const id = Number(l.args.id);
+          if (l.eventName === "EventAttested") continue;
+          const id = logArgNumber(l, "id");
+          if (id === undefined) continue;
           if (next[id] === undefined) next[id] = priorState(l, snap);
         }
         return next;

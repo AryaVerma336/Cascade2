@@ -24,7 +24,7 @@ import {
 } from "@/components/ui";
 import { useCascade } from "@/lib/cascade";
 import { commitmentLabel, commitmentType, describeRule, evidenceLabel, formatDate, formatUsdc, projectById, repoPath, timeLeft } from "@/lib/format";
-import { logsForCommitment, type ChainLog } from "@/lib/history";
+import { logArgBigInt, logArgNumber, logArgString, logsForCommitment, type ChainLog } from "@/lib/history";
 import { isLive, type Commitment } from "@/lib/snapshot";
 import { useTxFlow } from "@/lib/tx";
 
@@ -55,7 +55,9 @@ export default function CommitmentPage() {
   const canClaim = c.condition.requiresClaim && (state === State.TRIGGERED || state === State.CLAIMED);
   const canRefund = state === State.EXPIRED && address?.toLowerCase() === c.funder.toLowerCase();
   const triggerLog = logs.find((l) => l.eventName === "CommitmentTriggered");
-  const triggerEvent = triggerLog && history?.logs.find((l) => l.eventName === "EventAttested" && l.args.eventId === triggerLog.args.cause);
+  const triggerCause = triggerLog ? logArgString(triggerLog, "cause") : undefined;
+  const triggerEvent = triggerCause && history?.logs.find((l) => l.eventName === "EventAttested" && logArgString(l, "eventId") === triggerCause);
+  const triggerEvidence = triggerEvent ? logArgString(triggerEvent, "evidenceURI") ?? "" : "";
   const watchers = snapshot?.commitments.filter((x) => x.trigger.kind === TriggerKind.COMMITMENT_EXECUTED && x.trigger.sourceCommitmentId === c.id) ?? [];
 
   return (
@@ -165,13 +167,13 @@ export default function CommitmentPage() {
                 </DescRow>
                 {triggerEvent && (
                   <DescRow term="Triggered by">
-                    {/^https?:/.test(triggerEvent.args.evidenceURI) ? (
-                      <ExternalLink href={triggerEvent.args.evidenceURI} className="text-[13px]">
+                    {/^https?:/.test(triggerEvidence) ? (
+                      <ExternalLink href={triggerEvidence} className="text-[13px]">
                         Release
                       </ExternalLink>
                     ) : (
-                      <span className="break-words text-[13px] text-zinc-600" title={triggerEvent.args.evidenceURI}>
-                        {evidenceLabel(triggerEvent.args.evidenceURI)}
+                      <span className="break-words text-[13px] text-zinc-600" title={triggerEvidence}>
+                        {evidenceLabel(triggerEvidence)}
                       </span>
                     )}
                   </DescRow>
@@ -326,7 +328,10 @@ function HistoryRow({
 
 function HistoryItem({ log, blockTime, last }: { log: ChainLog; blockTime?: number; last: boolean }) {
   const { history } = useCascade();
-  const a = log.args;
+  const formatLogAmount = () => {
+    const amount = logArgBigInt(log, "amount");
+    return amount === undefined ? "Unknown amount" : formatUsdc(amount);
+  };
   const meta = (
     <>
       {blockTime && <span>{formatDate(blockTime)}</span>}
@@ -339,37 +344,37 @@ function HistoryItem({ log, blockTime, last }: { log: ChainLog; blockTime?: numb
 
   switch (log.eventName) {
     case "CommitmentCreated":
-      return row("lock", "bg-zinc-100 text-zinc-600", "Funded", `${formatUsdc(a.amount)} deposited into escrow`);
+      return row("lock", "bg-zinc-100 text-zinc-600", "Funded", `${formatLogAmount()} deposited into escrow`);
     case "CommitmentTriggered": {
-      const ev = history?.logs.find((l) => l.eventName === "EventAttested" && l.args.eventId === a.cause);
+      const cause = logArgString(log, "cause");
+      const ev = cause && history?.logs.find((l) => l.eventName === "EventAttested" && logArgString(l, "eventId") === cause);
+      const evidenceURI = ev ? logArgString(ev, "evidenceURI") ?? "" : "";
       const detail = ev ? (
-        /^https?:/.test(ev.args.evidenceURI) ? (
+        /^https?:/.test(evidenceURI) ? (
           <>
-            By a signed upstream event · <ExternalLink href={ev.args.evidenceURI}>release</ExternalLink>
+            By a signed upstream event · <ExternalLink href={evidenceURI}>release</ExternalLink>
           </>
         ) : (
-          `By a signed upstream event · ${evidenceLabel(ev.args.evidenceURI)}`
+          `By a signed upstream event · ${evidenceLabel(evidenceURI)}`
         )
       ) : (
-        `By a cascade, depth ${a.depth}`
+        `By a cascade, depth ${logArgNumber(log, "depth") ?? 0}`
       );
       return row("activity", "bg-amber-50 text-amber-600", "Triggered", detail);
     }
     case "ClaimSubmitted":
-      return row("pr", "bg-blue-50 text-blue-600", "Claim submitted", `Claim #${Number(a.claimIdx) + 1}`);
+      return row("pr", "bg-blue-50 text-blue-600", "Claim submitted", `Claim #${(logArgNumber(log, "claimIdx") ?? 0) + 1}`);
     case "ClaimApproved":
-      return row("check", "bg-blue-50 text-blue-600", "Claim approved", `Claim #${Number(a.claimIdx) + 1}`);
+      return row("check", "bg-blue-50 text-blue-600", "Claim approved", `Claim #${(logArgNumber(log, "claimIdx") ?? 0) + 1}`);
     case "ClaimRejected":
-      return row("x", "bg-zinc-100 text-zinc-500", "Claim rejected", `Claim #${Number(a.claimIdx) + 1}`);
-    case "CommitmentExecuted":
-      return row(
-        "send",
-        "bg-emerald-50 text-emerald-600",
-        "Paid",
-        `${formatUsdc(a.amount)} released${Number(a.depth) > 0 ? ` · cascade depth ${a.depth}` : ""}`,
-      );
+      return row("x", "bg-zinc-100 text-zinc-500", "Claim rejected", `Claim #${(logArgNumber(log, "claimIdx") ?? 0) + 1}`);
+    case "CommitmentExecuted": {
+      const depth = logArgNumber(log, "depth") ?? 0;
+      const depthNote = depth > 0 ? ` · cascade depth ${depth}` : "";
+      return row("send", "bg-emerald-50 text-emerald-600", "Paid", `${formatLogAmount()} released${depthNote}`);
+    }
     case "CommitmentRefunded":
-      return row("refund", "bg-zinc-100 text-zinc-500", "Refunded", formatUsdc(a.amount));
+      return row("refund", "bg-zinc-100 text-zinc-500", "Refunded", formatLogAmount());
     default:
       return row("box", "bg-zinc-100 text-zinc-500", String(log.eventName));
   }
