@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { useAdapterEvents, type StageEvent } from "@/lib/adapter";
 import { useCascade } from "@/lib/cascade";
 import { clockTime, commitmentLabel, evidenceLabel, formatUsdc, projectById, shortAddr } from "@/lib/format";
-import type { ChainLog } from "@/lib/history";
+import { logArgBigInt, logArgNumber, logArgString, type ChainLog } from "@/lib/history";
 import type { Snapshot } from "@/lib/snapshot";
 import { Icon, type IconName } from "./icons";
 import { ExternalLink, TxLink } from "./ui";
@@ -33,7 +33,7 @@ const TONE: Record<Tone, string> = {
   adapter: "bg-zinc-50 text-zinc-600 ring-zinc-200",
 };
 
-const isHttp = (u?: string) => !!u && /^https?:\/\//.test(u);
+const isHttp = (value: unknown): value is string => typeof value === "string" && /^https?:\/\//.test(value);
 
 function adapterItem(e: StageEvent, s?: Snapshot): FeedItem {
   const project = e.projectId ? (projectById(s, Number(e.projectId))?.name ?? `project #${e.projectId}`) : "";
@@ -69,59 +69,79 @@ function adapterItem(e: StageEvent, s?: Snapshot): FeedItem {
 }
 
 function chainItem(l: ChainLog, s: Snapshot | undefined, ts: number): FeedItem {
-  const a = l.args;
-  const label = a.id !== undefined ? commitmentLabel(s, Number(a.id)) : "";
+  const id = logArgNumber(l, "id");
+  const label = id !== undefined ? commitmentLabel(s, id) : "";
+  const amount = logArgBigInt(l, "amount");
+  const formattedAmount = amount === undefined ? "Unknown amount" : formatUsdc(amount);
   const base = { key: l.key, ts, txHash: l.txHash };
   switch (l.eventName) {
     case "EventAttested": {
-      const p = projectById(s, Number(a.projectId))?.name ?? `project #${a.projectId}`;
+      const projectId = logArgNumber(l, "projectId");
+      const evidenceURI = logArgString(l, "evidenceURI");
+      const p = (projectId !== undefined ? projectById(s, projectId)?.name : undefined) ?? `project #${projectId ?? "?"}`;
       return {
         ...base,
         tone: "critical",
         icon: "alert",
         title: `Critical release attested for ${p}`,
-        detail: isHttp(a.evidenceURI) ? undefined : evidenceLabel(String(a.evidenceURI)),
-        links: isHttp(a.evidenceURI) ? [{ href: a.evidenceURI, label: "Evidence" }] : [],
+        detail: isHttp(evidenceURI) ? undefined : evidenceLabel(evidenceURI ?? ""),
+        links: isHttp(evidenceURI) ? [{ href: evidenceURI, label: "Evidence" }] : [],
       };
     }
     case "CommitmentCreated":
-      return { ...base, tone: "info", icon: "lock", title: `${label} created`, detail: `${formatUsdc(a.amount)} escrowed` };
-    case "CommitmentTriggered":
+      return { ...base, tone: "info", icon: "lock", title: `${label} created`, detail: `${formattedAmount} escrowed` };
+    case "CommitmentTriggered": {
+      const depth = logArgNumber(l, "depth") ?? 0;
       return {
         ...base,
         tone: "trigger",
         icon: "activity",
         title: `${label} triggered`,
-        detail: Number(a.depth) === 0 ? "By upstream event" : `By cascade, depth ${a.depth}`,
+        detail: depth === 0 ? "By upstream event" : `By cascade, depth ${depth}`,
       };
-    case "ClaimSubmitted":
+    }
+    case "ClaimSubmitted": {
+      const claimant = logArgString(l, "claimant");
+      const prUrl = logArgString(l, "prUrl");
       return {
         ...base,
         tone: "claim",
         icon: "pr",
         title: `Claim submitted on ${label}`,
-        detail: `By ${shortAddr(a.claimant)}`,
-        links: isHttp(a.prUrl) ? [{ href: a.prUrl, label: "Pull request" }] : [],
+        detail: claimant ? `By ${shortAddr(claimant)}` : undefined,
+        links: isHttp(prUrl) ? [{ href: prUrl, label: "Pull request" }] : [],
       };
-    case "ClaimApproved":
-      return { ...base, tone: "claim", icon: "check", title: `Claim on ${label} approved`, detail: `By ${shortAddr(a.maintainer)}` };
-    case "ClaimRejected":
-      return { ...base, tone: "info", icon: "x", title: `Claim on ${label} rejected`, detail: `By ${shortAddr(a.maintainer)}` };
-    case "CommitmentExecuted":
+    }
+    case "ClaimApproved": {
+      const maintainer = logArgString(l, "maintainer");
+      return { ...base, tone: "claim", icon: "check", title: `Claim on ${label} approved`, detail: maintainer ? `By ${shortAddr(maintainer)}` : undefined };
+    }
+    case "ClaimRejected": {
+      const maintainer = logArgString(l, "maintainer");
+      return { ...base, tone: "info", icon: "x", title: `Claim on ${label} rejected`, detail: maintainer ? `By ${shortAddr(maintainer)}` : undefined };
+    }
+    case "CommitmentExecuted": {
+      const depth = logArgNumber(l, "depth") ?? 0;
+      const recipient = logArgString(l, "recipient");
       return {
         ...base,
         tone: "success",
         icon: "send",
-        title: `${label} paid ${formatUsdc(a.amount)}`,
-        detail: `To ${shortAddr(a.recipient)}${Number(a.depth) > 0 ? ` · cascade depth ${a.depth}` : ""}`,
+        title: `${label} paid ${formattedAmount}`,
+        detail: recipient ? `To ${shortAddr(recipient)}${depth > 0 ? ` · cascade depth ${depth}` : ""}` : undefined,
       };
+    }
     case "CommitmentRefunded":
-      return { ...base, tone: "info", icon: "refund", title: `${label} refunded`, detail: formatUsdc(a.amount) };
-    case "ProjectRegistered":
-      return { ...base, tone: "info", icon: "folder", title: `Project registered: ${a.name}` };
+      return { ...base, tone: "info", icon: "refund", title: `${label} refunded`, detail: formattedAmount };
+    case "ProjectRegistered": {
+      const name = logArgString(l, "name") ?? "Unknown project";
+      return { ...base, tone: "info", icon: "folder", title: `Project registered: ${name}` };
+    }
     case "DependencyAdded": {
-      const up = projectById(s, Number(a.upstream))?.name ?? `#${a.upstream}`;
-      const down = projectById(s, Number(a.downstream))?.name ?? `#${a.downstream}`;
+      const upstreamId = logArgNumber(l, "upstream");
+      const downstreamId = logArgNumber(l, "downstream");
+      const up = (upstreamId !== undefined ? projectById(s, upstreamId)?.name : undefined) ?? `#${upstreamId ?? "?"}`;
+      const down = (downstreamId !== undefined ? projectById(s, downstreamId)?.name : undefined) ?? `#${downstreamId ?? "?"}`;
       return { ...base, tone: "info", icon: "link", title: `${down} now depends on ${up}` };
     }
   }
