@@ -4,4 +4,5 @@ export * from "./triggerKey";
 export * from "./deployments";
 export * from "./chains";
 export * from "./devAccounts";
+export * from "./errors";
 export * from "../abi";

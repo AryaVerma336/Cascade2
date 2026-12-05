@@ -6,22 +6,26 @@
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
-:root {
-  color-scheme: light;
-}
+@layer base {
+  :root {
+    color-scheme: light;
+  }
 
-html {
-  font-size: 15px;
-}
+  /* 15px at the browser default, while still following the reader's own font-size setting. */
+  html {
+    font-size: 93.75%;
+  }
 
-body {
-  background: #fafafa;
-  color: #18181b;
-}
+  body {
+    background: #fafafa;
+    color: #18181b;
+  }
 
-:focus-visible {
-  outline: 2px solid #2563eb;
-  outline-offset: 2px;
+  /* One visible focus ring for keyboard users. In the base layer, so components can adjust it with utilities. */
+  :focus-visible {
+    outline: 2px solid #18181b;
+    outline-offset: 2px;
+  }
 }
 
 /* Graph canvas sits on the card background. */
@@ -29,14 +33,11 @@ body {
   --xy-background-color: transparent;
 }
 
-/* Keyboard users always get a visible focus ring; motion respects the OS setting. */
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid #18181b;
-  outline-offset: 2px;
-}
-
+/* Motion respects the OS setting (Framer Motion follows it through <MotionConfig reducedMotion="user">). */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

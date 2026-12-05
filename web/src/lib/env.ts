@@ -27,3 +27,7 @@ export const SEED = getSeed(CHAIN_ID);
 export const POLL_MS = IS_ANVIL ? 1_000 : 4_000;
 /** Delay between cascade animation steps (dominoes). */
 export const STEP_MS = 700;
+/** Wallet USDC balance refresh, so a payout or a faucet mint shows up without a reload. */
+export const BALANCE_REFETCH_MS = 4_000;
+/** Adapter /health refresh on the Sandbox page. */
+export const HEALTH_REFETCH_MS = 5_000;

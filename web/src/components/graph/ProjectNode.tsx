@@ -5,9 +5,11 @@ import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/icons";
+import { Dot, NewTabLink, StateBadge } from "@/components/ui";
 import type { Pulse } from "@/lib/cascade";
-import { STATE_META, formatUsdc, repoPath } from "@/lib/format";
+import { STATE_META, formatUsdc } from "@/lib/format";
 import type { Project } from "@/lib/snapshot";
+import { githubPath } from "@/lib/urls";
 
 export type ProjectNodeData = {
   project: Project;
@@ -27,6 +29,8 @@ const RING: Record<string, string> = {
 };
 
 const hidden = "!h-2 !w-2 !border-0 !bg-transparent";
+/** How long the "Critical release" flag stays on a node after an attested release. */
+const CRITICAL_FLAG_MS = 6_000;
 
 /** Fixed-size node (no layout shift). Border follows the most urgent commitment state; a soft ring pulses on each cascade step. */
 export function ProjectNode({ data }: NodeProps<ProjectNodeType>) {
@@ -42,7 +46,7 @@ export function ProjectNode({ data }: NodeProps<ProjectNodeType>) {
     void ring.start({ opacity: [0, 1, 0], transition: { duration: 1.4, ease: "easeOut" } });
     if (pulse.tone === "critical") {
       setCritical(true);
-      const t = setTimeout(() => setCritical(false), 6_000);
+      const t = setTimeout(() => setCritical(false), CRITICAL_FLAG_MS);
       return () => clearTimeout(t);
     }
   }, [pulse, controls, ring]);
@@ -63,22 +67,15 @@ export function ProjectNode({ data }: NodeProps<ProjectNodeType>) {
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="truncate text-[15px] font-semibold text-zinc-900">{project.name}</div>
-            <a
+            <NewTabLink
               href={project.repoUrl}
-              target="_blank"
-              rel="noreferrer"
               className="nodrag nopan mt-0.5 flex items-center gap-1 truncate text-xs text-zinc-500 hover:text-zinc-900"
             >
               <Icon name="github" className="h-3 w-3 shrink-0" />
-              <span className="truncate">{repoPath(project.repoUrl)}</span>
-            </a>
+              <span className="truncate">{githubPath(project.repoUrl)}</span>
+            </NewTabLink>
           </div>
-          {meta && (
-            <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${meta.badge}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-              {meta.label}
-            </span>
-          )}
+          <StateBadge state={state} size="sm" />
         </div>
 
         <div className="mt-3 grid grid-cols-3 divide-x divide-zinc-100 rounded-lg border border-zinc-100 bg-zinc-50/70 py-1.5">
@@ -94,16 +91,18 @@ export function ProjectNode({ data }: NodeProps<ProjectNodeType>) {
               <Link
                 key={c.id}
                 href={`/commitments/${c.id}`}
+                title={m?.label}
                 data-commitment={c.label}
                 data-state={m?.key ?? "NONE"}
                 className="nodrag nopan inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-400"
               >
-                <span className={`h-1.5 w-1.5 rounded-full transition-colors duration-500 ${m?.dot ?? "bg-zinc-300"}`} />
+                <Dot className={`h-1.5 w-1.5 transition-colors duration-500 ${m?.dot ?? "bg-zinc-300"}`} />
                 {c.label}
+                {m && <span className="sr-only">, {m.label}</span>}
               </Link>
             );
           })}
-          {!commitments.length && <span className="self-center text-xs text-zinc-400">No commitments</span>}
+          {!commitments.length && <span className="self-center text-xs text-zinc-500">No commitments</span>}
         </div>
       </div>
 

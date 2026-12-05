@@ -47,8 +47,9 @@ export interface Snapshot {
   commitments: Commitment[];
 }
 
-const ZERO = "0x0000000000000000000000000000000000000000";
-const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+/** Registry and engine ids start at 1. */
+const idsUpTo = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
 
 /**
  * Reads the whole (demo-scale) ecosystem. Individual eth_calls, batched by the http transport:
@@ -65,7 +66,7 @@ export async function loadSnapshot(client: PublicClient, d: Deployment): Promise
   ]);
 
   const projects = await Promise.all(
-    range(Number(projectCount)).map(async (id): Promise<Project> => {
+    idsUpTo(Number(projectCount)).map(async (id): Promise<Project> => {
       const [[name, repoUrl, maintainers, threshold], deps] = await Promise.all([
         client.readContract({ ...reg, functionName: "getProject", args: [BigInt(id)] }),
         client.readContract({ ...reg, functionName: "getDependencies", args: [BigInt(id)] }),
@@ -75,7 +76,7 @@ export async function loadSnapshot(client: PublicClient, d: Deployment): Promise
   );
 
   const commitments = await Promise.all(
-    range(Number(commitmentCount)).map(async (id): Promise<Commitment> => {
+    idsUpTo(Number(commitmentCount)).map(async (id): Promise<Commitment> => {
       const big = BigInt(id);
       const [c, claims, current, recipient] = await Promise.all([
         client.readContract({ ...eng, functionName: "getCommitment", args: [big] }),
@@ -109,7 +110,7 @@ export async function loadSnapshot(client: PublicClient, d: Deployment): Promise
         createdAt: Number(c.createdAt),
         triggeredAt: Number(c.triggeredAt),
         executedAt: Number(c.executedAt),
-        executedRecipient: recipient === ZERO ? undefined : recipient,
+        executedRecipient: recipient === ZERO_ADDRESS ? undefined : recipient,
         claims: claims.map((cl, idx) => ({
           idx,
           claimant: cl.claimant,
@@ -125,8 +126,50 @@ export async function loadSnapshot(client: PublicClient, d: Deployment): Promise
   return { blockNumber, projects, commitments };
 }
 
+/** A commitment id from a URL segment: on-chain ids count up from 1, so anything else (0, "1e3", "abc") is undefined. */
+export function parseCommitmentId(raw: string | undefined): number | undefined {
+  return raw !== undefined && /^[1-9]\d{0,14}$/.test(raw) ? Number(raw) : undefined;
+}
+
+/** Still holding escrow and able to pay out: not executed, expired or refunded. */
 export const isLive = (state: number) => state === State.ACTIVE || state === State.TRIGGERED || state === State.CLAIMED;
+
+/** A triggered commitment that pays for an approved claim: contributors can submit their fix now. */
+export function isOpenBounty(c: Pick<Commitment, "condition">, state: number | undefined): boolean {
+  return c.condition.requiresClaim && (state === State.TRIGGERED || state === State.CLAIMED);
+}
 
 export function isMaintainerOf(p: Project | undefined, who?: Address): boolean {
   return !!p && !!who && p.maintainers.some((m) => m.toLowerCase() === who.toLowerCase());
+}
+
+/** Same address, ignoring checksum case. */
+export function sameAddress(a: string | undefined, b: string | undefined): boolean {
+  return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+}
+
+export const sumAmounts = (commitments: readonly Pick<Commitment, "amount">[]) => commitments.reduce((sum, c) => sum + c.amount, 0n);
+
+/** Headline numbers for the overview cards and sidebar badges. */
+export interface EcosystemTotals {
+  /** Commitments still holding escrow. */
+  live: Commitment[];
+  escrowed: bigint;
+  openBounties: Commitment[];
+  executed: Commitment[];
+  paidOut: bigint;
+}
+
+/** `stateOf` is the displayed state, which lags the chain while a cascade animation plays. */
+export function ecosystemTotals(commitments: readonly Commitment[], stateOf: (id: number) => number | undefined): EcosystemTotals {
+  const live: Commitment[] = [];
+  const openBounties: Commitment[] = [];
+  const executed: Commitment[] = [];
+  for (const c of commitments) {
+    const state = stateOf(c.id);
+    if (state !== undefined && isLive(state)) live.push(c);
+    if (isOpenBounty(c, state)) openBounties.push(c);
+    if (state === State.EXECUTED) executed.push(c);
+  }
+  return { live, escrowed: sumAmounts(live), openBounties, executed, paidOut: sumAmounts(executed) };
 }

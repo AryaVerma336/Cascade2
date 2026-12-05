@@ -61,8 +61,8 @@ describe("estimateBounty: severity presets", () => {
 
   it("Critical is the default and equals the defaults", () => {
     expect(DEFAULT_PRESET_ID).toBe("critical");
-    const critical = SEVERITY_PRESETS.find((p) => p.id === "critical")!;
-    expect({ hours: critical.hours, ratePerHour: critical.ratePerHour, urgencyPct: critical.urgencyPct }).toEqual(ESTIMATOR_DEFAULTS);
+    const critical = SEVERITY_PRESETS.find((p) => p.id === "critical");
+    expect({ hours: critical?.hours, ratePerHour: critical?.ratePerHour, urgencyPct: critical?.urgencyPct }).toEqual(ESTIMATOR_DEFAULTS);
   });
 });
 

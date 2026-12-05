@@ -1,9 +1,11 @@
+import { Severity } from "@cascade/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { Hex } from "viem";
 import { createEventBus } from "../src/events";
 import { createPipeline } from "../src/pipeline";
 import { createSigner } from "../src/signer";
 import type { Relayer } from "../src/relayer";
+import { SIMULATE_BODY_LIMIT_BYTES, parseProjectId, parseSeverity } from "../src/simulate";
 import { DEMO_SECRET, fixtureRaw, postWebhook, testApp } from "./helpers";
 
 const simulate = (app: ReturnType<typeof testApp>["app"], body?: unknown, secret: string | null = DEMO_SECRET) =>
@@ -42,6 +44,47 @@ describe("POST /simulate", () => {
     expect((await simulate(app, { projectId: 0 })).status).toBe(400);
     expect((await simulate(app, { severity: "EXTREME" })).status).toBe(400);
     expect((await simulate(app, { projectId: 2, severity: "HIGH", version: "v3-critical" })).status).toBe(200);
+  });
+
+  it("accepts a decimal string projectId and a lowercase severity name", async () => {
+    const { app, calls } = testApp();
+    expect((await simulate(app, { projectId: "2", severity: "medium" })).status).toBe(200);
+    expect(calls[0].a).toMatchObject({ projectId: 2n, severity: Severity.MEDIUM });
+  });
+
+  it("rejects malformed fields with a readable message", async () => {
+    const { app, calls } = testApp();
+    for (const body of [{ projectId: "abc" }, { projectId: 1.5 }, { projectId: true }, { severity: 9 }, { version: "x".repeat(101) }, { version: 42 }]) {
+      const res = await simulate(app, body);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/projectId|severity|version/);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses an oversized body before parsing it", async () => {
+    const { app, calls } = testApp();
+    const res = await simulate(app, { version: "v1", padding: "x".repeat(SIMULATE_BODY_LIMIT_BYTES) });
+    expect(res.status).toBe(413);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("simulate field parsers", () => {
+  it("parseProjectId falls back to the default and rejects non-integers", () => {
+    expect(parseProjectId(undefined, 1n)).toBe(1n);
+    expect(parseProjectId(3, 1n)).toBe(3n);
+    expect(parseProjectId(" 12 ", 1n)).toBe(12n);
+    expect(() => parseProjectId("-1", 1n)).toThrow(/whole number/);
+    expect(() => parseProjectId({}, 1n)).toThrow(/whole number/);
+  });
+
+  it("parseSeverity maps names and numbers onto the contract enum", () => {
+    expect(parseSeverity(undefined)).toBeUndefined();
+    expect(parseSeverity("CRITICAL")).toBe(Severity.CRITICAL);
+    expect(parseSeverity(0)).toBe(Severity.LOW);
+    expect(() => parseSeverity(4)).toThrow(/severity/);
+    expect(() => parseSeverity("EXTREME")).toThrow(/severity/);
   });
 });
 

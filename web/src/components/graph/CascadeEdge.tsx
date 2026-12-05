@@ -1,6 +1,7 @@
 "use client";
 
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
+import { useReducedMotion } from "framer-motion";
 
 export type CascadeEdgeData = { kind: "dep" | "watch"; active?: boolean; label?: string };
 export type CascadeEdgeType = Edge<CascadeEdgeData, "cascade">;
@@ -10,10 +11,16 @@ export const EDGE_COLORS = {
   watch: { base: "#a5b4fc", hot: "#4f46e5" },
 };
 
-/** Dependency edge (solid) or "reacts to" edge (dashed). Small dots travel along it while a cascade step crosses. */
+const PARTICLES = [0, 1, 2];
+
+/**
+ * Dependency edge (solid) or "reacts to" edge (dashed). Small dots travel along it while a cascade step crosses;
+ * with "reduce motion" on, the edge just changes colour and weight.
+ */
 export function CascadeEdge(props: EdgeProps<CascadeEdgeType>) {
   const { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd } = props;
   const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const reduceMotion = useReducedMotion();
   const watch = data?.kind === "watch";
   const active = !!data?.active;
   const { base, hot } = EDGE_COLORS[watch ? "watch" : "dep"];
@@ -31,7 +38,8 @@ export function CascadeEdge(props: EdgeProps<CascadeEdgeType>) {
         }}
       />
       {active &&
-        [0, 1, 2].map((i) => (
+        !reduceMotion &&
+        PARTICLES.map((i) => (
           <circle key={i} r={3.5} fill={hot}>
             <animateMotion dur="1.2s" repeatCount="indefinite" begin={`${i * 0.4}s`} path={path} />
           </circle>

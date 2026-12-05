@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { keccak256, toBytes } from "viem";
 import { EventType, Severity } from "@cascade/shared";
+import { WEBHOOK_BODY_LIMIT_BYTES } from "../src/webhook";
 import { fixture, fixtureRaw, githubSignature, postWebhook, testApp } from "./helpers";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -118,5 +119,13 @@ describe("POST /webhooks/github: filtering + dedupe", () => {
       },
     });
     expect((await postWebhook(app, fixtureRaw)).status).toBe(502);
+  });
+
+  it("answers 413 to an oversized body without verifying or submitting it", async () => {
+    const { app, calls } = testApp();
+    const huge = JSON.stringify({ ...fixture(), padding: "x".repeat(WEBHOOK_BODY_LIMIT_BYTES) });
+    expect((await postWebhook(app, huge)).status).toBe(413);
+    await flush();
+    expect(calls).toHaveLength(0);
   });
 });

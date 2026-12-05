@@ -73,6 +73,19 @@ describe("loadConfig", () => {
     expect(c.webhookSecret).toBeUndefined();
   });
 
+  it("port: ADAPTER_PORT, then PORT, then 8787; anything else is refused", () => {
+    expect(load({}).port).toBe(8787);
+    expect(load({ PORT: "4000" }).port).toBe(4000);
+    expect(load({ ADAPTER_PORT: "9001", PORT: "4000" }).port).toBe(9001);
+    expect(() => load({ ADAPTER_PORT: "eighty" })).toThrow(/ADAPTER_PORT must be a whole number/);
+    expect(() => load({ PORT: "70000" })).toThrow(/PORT must be a whole number from 1 to 65535/);
+  });
+
+  it("CORS_ORIGINS: comma-separated, trimmed, empty entries dropped", () => {
+    expect(load({}).corsOrigins).toEqual(["http://localhost:3000"]);
+    expect(load({ CORS_ORIGINS: " https://a.example , ,https://b.example " }).corsOrigins).toEqual(["https://a.example", "https://b.example"]);
+  });
+
   it("sepolia: refuses short secrets on a public adapter", () => {
     expect(() => load(sepoliaEnv({ DEMO_SECRET: "short" }))).toThrow(/DEMO_SECRET must be at least 16/);
     expect(() => load(sepoliaEnv({ GITHUB_WEBHOOK_SECRET: "short" }))).toThrow(/GITHUB_WEBHOOK_SECRET must be at least 16/);

@@ -1,27 +1,10 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Hex } from "viem";
 import { ADAPTER_URL } from "./env";
+import { parseStageEvent, type StageEvent } from "./stage-event";
 
-/** Mirrors adapter/src/events.ts StageEvent (streamed over SSE). */
-export interface StageEvent {
-  id: number;
-  ts: number;
-  stage: "received" | "signed" | "tx_pending" | "confirmed" | "error";
-  source: "github" | "simulate";
-  sourceId: Hex;
-  deliveryId?: string;
-  projectId?: string;
-  repo?: string;
-  version?: string;
-  evidenceURI?: string;
-  eventId?: Hex;
-  txHash?: Hex;
-  blockNumber?: string;
-  triggered?: string[];
-  message?: string;
-}
+export { parseStageEvent, type StageEvent };
 
 interface AdapterEvents {
   events: StageEvent[];
@@ -29,6 +12,9 @@ interface AdapterEvents {
 }
 
 const AdapterContext = createContext<AdapterEvents>({ events: [], connected: false });
+
+/** Enough history for the activity feed; older stages are dropped. */
+const MAX_EVENTS = 200;
 
 /** One SSE connection to the adapter for the whole app; EventSource reconnects on its own. */
 export function AdapterEventsProvider({ children }: { children: ReactNode }) {
@@ -40,8 +26,10 @@ export function AdapterEventsProvider({ children }: { children: ReactNode }) {
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.addEventListener("stage", (msg) => {
-      const e = JSON.parse((msg as MessageEvent).data) as StageEvent;
-      setEvents((prev) => (prev.some((p) => p.id === e.id && p.ts === e.ts) ? prev : [...prev, e].slice(-200)));
+      const e = parseStageEvent(msg.data);
+      if (!e) return;
+      // The adapter replays its buffer on every reconnect: keep one copy of each stage.
+      setEvents((prev) => (prev.some((p) => p.id === e.id && p.ts === e.ts) ? prev : [...prev, e].slice(-MAX_EVENTS)));
     });
     return () => es.close();
   }, []);

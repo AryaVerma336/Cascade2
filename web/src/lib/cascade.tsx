@@ -6,8 +6,18 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { PublicClient } from "viem";
 import { usePublicClient } from "wagmi";
 import { CHAIN_ID, POLL_MS, STEP_MS } from "./env";
-import { CASCADE_EVENTS, cascadeAddresses, loadHistory, logArgNumber, normalizeLogs, type ChainLog } from "./history";
+import { CASCADE_EVENTS, cascadeAddresses, loadHistory, normalizeLogs, type ChainLog } from "./history";
 import { loadSnapshot, type Snapshot } from "./snapshot";
+
+/** Background refresh; live changes arrive sooner through the event watcher, which invalidates both queries. */
+const SNAPSHOT_REFETCH_MS = 15_000;
+const HISTORY_REFETCH_MS = 30_000;
+/** How long particles flow along an edge after a cascade step crosses it. */
+const EDGE_FLOW_MS = 2_400;
+/** Pause before the first queued step, so logs from the same poll are animated as one sequence. */
+const FIRST_STEP_DELAY_MS = 150;
+/** Hold the animated states this long after the last step before showing the chain's state again. */
+const SETTLE_MS = 1_500;
 
 export type PulseTone = "critical" | "trigger" | "claim" | "success" | "info";
 export interface Pulse {
@@ -45,17 +55,21 @@ export function useCascade(): CascadeContextValue {
 export const depEdgeId = (upstream: number, downstream: number) => `dep-${upstream}-${downstream}`;
 export const watchEdgeId = (sourceOwner: number, owner: number) => `watch-${sourceOwner}-${owner}`;
 
+function requireClient(client: PublicClient | undefined): PublicClient {
+  if (!client) throw new Error("No RPC client for the configured chain");
+  return client;
+}
+
 /** State a commitment was in BEFORE `log` (derived from the event itself, so it is race-free). */
 function priorState(log: ChainLog, snap?: Snapshot): number {
-  const id = logArgNumber(log, "id");
-  if (id === undefined) return State.ACTIVE;
+  const id = Number(log.args.id);
   const c = snap?.commitments.find((x) => x.id === id);
   switch (log.eventName) {
     case "CommitmentCreated":
     case "CommitmentTriggered":
       return State.ACTIVE;
     case "ClaimSubmitted": {
-      const idx = logArgNumber(log, "claimIdx") ?? -1;
+      const idx = Number(log.args.claimIdx);
       const otherPending = c?.claims.some((cl) => cl.idx < idx && cl.status === ClaimStatus.PENDING);
       return otherPending ? State.CLAIMED : State.TRIGGERED;
     }
@@ -77,15 +91,15 @@ export function CascadeProvider({ deployment, children }: { deployment: Deployme
 
   const snapshotQ = useQuery({
     queryKey: ["snapshot", CHAIN_ID],
-    queryFn: () => loadSnapshot(client!, deployment),
+    queryFn: () => loadSnapshot(requireClient(client), deployment),
     enabled: !!client,
-    refetchInterval: 15_000,
+    refetchInterval: SNAPSHOT_REFETCH_MS,
   });
   const historyQ = useQuery({
     queryKey: ["history", CHAIN_ID],
-    queryFn: () => loadHistory(client!, deployment),
+    queryFn: () => loadHistory(requireClient(client), deployment),
     enabled: !!client,
-    refetchInterval: 30_000,
+    refetchInterval: HISTORY_REFETCH_MS,
   });
 
   const snapRef = useRef<Snapshot | undefined>(undefined);
@@ -107,21 +121,20 @@ export function CascadeProvider({ deployment, children }: { deployment: Deployme
 
   const flowEdge = useCallback((edgeId: string) => {
     setActiveEdges((e) => ({ ...e, [edgeId]: true }));
-    setTimeout(() => setActiveEdges((e) => ({ ...e, [edgeId]: false })), 2_400);
+    setTimeout(() => setActiveEdges((e) => ({ ...e, [edgeId]: false })), EDGE_FLOW_MS);
   }, []);
 
   const applyStep = useCallback(
     (log: ChainLog) => {
       const snap = snapRef.current;
-      const id = logArgNumber(log, "id");
+      const id = log.args.id !== undefined ? Number(log.args.id) : undefined;
       const c = id !== undefined ? snap?.commitments.find((x) => x.id === id) : undefined;
-      const owner = log.eventName === "CommitmentCreated" ? logArgNumber(log, "ownerProject") : c?.ownerProject;
+      const owner = log.eventName === "CommitmentCreated" ? Number(log.args.ownerProject) : c?.ownerProject;
       const set = (s: number) => id !== undefined && setOverrides((o) => ({ ...o, [id]: s }));
 
       switch (log.eventName) {
         case "EventAttested":
-          const projectId = logArgNumber(log, "projectId");
-          if (projectId !== undefined) pulse(projectId, "critical");
+          pulse(Number(log.args.projectId), "critical");
           break;
         case "CommitmentCreated":
           set(State.ACTIVE);
@@ -181,9 +194,8 @@ export function CascadeProvider({ deployment, children }: { deployment: Deployme
       setOverrides((o) => {
         const next = { ...o };
         for (const l of logs) {
-          if (l.eventName === "EventAttested") continue;
-          const id = logArgNumber(l, "id");
-          if (id === undefined) continue;
+          if (l.args.id === undefined || l.eventName === "EventAttested") continue;
+          const id = Number(l.args.id);
           if (next[id] === undefined) next[id] = priorState(l, snap);
         }
         return next;
@@ -191,7 +203,7 @@ export function CascadeProvider({ deployment, children }: { deployment: Deployme
       for (const l of logs) if (l.blockNumber > maxBlockRef.current) maxBlockRef.current = l.blockNumber;
       queueRef.current.push(...logs);
       setQueuedKeys(new Set(queueRef.current.map((l) => l.key)));
-      if (!timerRef.current) timerRef.current = setTimeout(step, 150);
+      if (!timerRef.current) timerRef.current = setTimeout(step, FIRST_STEP_DELAY_MS);
     },
     [step],
   );
@@ -204,7 +216,7 @@ export function CascadeProvider({ deployment, children }: { deployment: Deployme
       void qc.invalidateQueries({ queryKey: ["snapshot", CHAIN_ID] });
       return;
     }
-    const t = setTimeout(() => setOverrides({}), 1_500);
+    const t = setTimeout(() => setOverrides({}), SETTLE_MS);
     return () => clearTimeout(t);
   }, [queuedKeys, overrides, snapshotQ.data, qc]);
 

@@ -1,7 +1,7 @@
-import type { EventAttestation } from "@cascade/shared";
+import { describeError, type EventAttestation } from "@cascade/shared";
 import type { Hex } from "viem";
 import type { EventBus, Source } from "./events";
-import { describeError, type Relayer, type RelayResult } from "./relayer";
+import type { Relayer, RelayResult } from "./relayer";
 import type { Signer } from "./signer";
 
 export interface SubmitContext {

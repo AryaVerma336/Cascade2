@@ -5,10 +5,11 @@ import { useMemo } from "react";
 import { useAdapterEvents, type StageEvent } from "@/lib/adapter";
 import { useCascade } from "@/lib/cascade";
 import { clockTime, commitmentLabel, evidenceLabel, formatUsdc, projectById, shortAddr } from "@/lib/format";
-import { logArgBigInt, logArgNumber, logArgString, type ChainLog } from "@/lib/history";
+import type { ChainLog } from "@/lib/history";
 import type { Snapshot } from "@/lib/snapshot";
+import { isHttpUrl } from "@/lib/urls";
 import { Icon, type IconName } from "./icons";
-import { ExternalLink, TxLink } from "./ui";
+import { Dot, ExternalLink, TxLink } from "./ui";
 
 type Tone = "critical" | "trigger" | "success" | "claim" | "info" | "error" | "adapter";
 
@@ -33,11 +34,9 @@ const TONE: Record<Tone, string> = {
   adapter: "bg-zinc-50 text-zinc-600 ring-zinc-200",
 };
 
-const isHttp = (value: unknown): value is string => typeof value === "string" && /^https?:\/\//.test(value);
-
 function adapterItem(e: StageEvent, s?: Snapshot): FeedItem {
   const project = e.projectId ? (projectById(s, Number(e.projectId))?.name ?? `project #${e.projectId}`) : "";
-  const evidence = isHttp(e.evidenceURI) ? [{ href: e.evidenceURI!, label: "Release" }] : [];
+  const evidence = isHttpUrl(e.evidenceURI) ? [{ href: e.evidenceURI, label: "Release" }] : [];
   const base = { key: `adapter-${e.id}-${e.ts}`, ts: e.ts, txHash: e.txHash };
   switch (e.stage) {
     case "received":
@@ -69,79 +68,59 @@ function adapterItem(e: StageEvent, s?: Snapshot): FeedItem {
 }
 
 function chainItem(l: ChainLog, s: Snapshot | undefined, ts: number): FeedItem {
-  const id = logArgNumber(l, "id");
-  const label = id !== undefined ? commitmentLabel(s, id) : "";
-  const amount = logArgBigInt(l, "amount");
-  const formattedAmount = amount === undefined ? "Unknown amount" : formatUsdc(amount);
+  const a = l.args;
+  const label = a.id !== undefined ? commitmentLabel(s, Number(a.id)) : "";
   const base = { key: l.key, ts, txHash: l.txHash };
   switch (l.eventName) {
     case "EventAttested": {
-      const projectId = logArgNumber(l, "projectId");
-      const evidenceURI = logArgString(l, "evidenceURI");
-      const p = (projectId !== undefined ? projectById(s, projectId)?.name : undefined) ?? `project #${projectId ?? "?"}`;
+      const p = projectById(s, Number(a.projectId))?.name ?? `project #${a.projectId}`;
       return {
         ...base,
         tone: "critical",
         icon: "alert",
         title: `Critical release attested for ${p}`,
-        detail: isHttp(evidenceURI) ? undefined : evidenceLabel(evidenceURI ?? ""),
-        links: isHttp(evidenceURI) ? [{ href: evidenceURI, label: "Evidence" }] : [],
+        detail: isHttpUrl(a.evidenceURI) ? undefined : evidenceLabel(String(a.evidenceURI)),
+        links: isHttpUrl(a.evidenceURI) ? [{ href: a.evidenceURI, label: "Evidence" }] : [],
       };
     }
     case "CommitmentCreated":
-      return { ...base, tone: "info", icon: "lock", title: `${label} created`, detail: `${formattedAmount} escrowed` };
-    case "CommitmentTriggered": {
-      const depth = logArgNumber(l, "depth") ?? 0;
+      return { ...base, tone: "info", icon: "lock", title: `${label} created`, detail: `${formatUsdc(a.amount)} escrowed` };
+    case "CommitmentTriggered":
       return {
         ...base,
         tone: "trigger",
         icon: "activity",
         title: `${label} triggered`,
-        detail: depth === 0 ? "By upstream event" : `By cascade, depth ${depth}`,
+        detail: Number(a.depth) === 0 ? "By upstream event" : `By cascade, depth ${a.depth}`,
       };
-    }
-    case "ClaimSubmitted": {
-      const claimant = logArgString(l, "claimant");
-      const prUrl = logArgString(l, "prUrl");
+    case "ClaimSubmitted":
       return {
         ...base,
         tone: "claim",
         icon: "pr",
         title: `Claim submitted on ${label}`,
-        detail: claimant ? `By ${shortAddr(claimant)}` : undefined,
-        links: isHttp(prUrl) ? [{ href: prUrl, label: "Pull request" }] : [],
+        detail: `By ${shortAddr(a.claimant)}`,
+        links: isHttpUrl(a.prUrl) ? [{ href: a.prUrl, label: "Pull request" }] : [],
       };
-    }
-    case "ClaimApproved": {
-      const maintainer = logArgString(l, "maintainer");
-      return { ...base, tone: "claim", icon: "check", title: `Claim on ${label} approved`, detail: maintainer ? `By ${shortAddr(maintainer)}` : undefined };
-    }
-    case "ClaimRejected": {
-      const maintainer = logArgString(l, "maintainer");
-      return { ...base, tone: "info", icon: "x", title: `Claim on ${label} rejected`, detail: maintainer ? `By ${shortAddr(maintainer)}` : undefined };
-    }
-    case "CommitmentExecuted": {
-      const depth = logArgNumber(l, "depth") ?? 0;
-      const recipient = logArgString(l, "recipient");
+    case "ClaimApproved":
+      return { ...base, tone: "claim", icon: "check", title: `Claim on ${label} approved`, detail: `By ${shortAddr(a.maintainer)}` };
+    case "ClaimRejected":
+      return { ...base, tone: "info", icon: "x", title: `Claim on ${label} rejected`, detail: `By ${shortAddr(a.maintainer)}` };
+    case "CommitmentExecuted":
       return {
         ...base,
         tone: "success",
         icon: "send",
-        title: `${label} paid ${formattedAmount}`,
-        detail: recipient ? `To ${shortAddr(recipient)}${depth > 0 ? ` · cascade depth ${depth}` : ""}` : undefined,
+        title: `${label} paid ${formatUsdc(a.amount)}`,
+        detail: `To ${shortAddr(a.recipient)}${Number(a.depth) > 0 ? ` · cascade depth ${a.depth}` : ""}`,
       };
-    }
     case "CommitmentRefunded":
-      return { ...base, tone: "info", icon: "refund", title: `${label} refunded`, detail: formattedAmount };
-    case "ProjectRegistered": {
-      const name = logArgString(l, "name") ?? "Unknown project";
-      return { ...base, tone: "info", icon: "folder", title: `Project registered: ${name}` };
-    }
+      return { ...base, tone: "info", icon: "refund", title: `${label} refunded`, detail: formatUsdc(a.amount) };
+    case "ProjectRegistered":
+      return { ...base, tone: "info", icon: "folder", title: `Project registered: ${a.name}` };
     case "DependencyAdded": {
-      const upstreamId = logArgNumber(l, "upstream");
-      const downstreamId = logArgNumber(l, "downstream");
-      const up = (upstreamId !== undefined ? projectById(s, upstreamId)?.name : undefined) ?? `#${upstreamId ?? "?"}`;
-      const down = (downstreamId !== undefined ? projectById(s, downstreamId)?.name : undefined) ?? `#${downstreamId ?? "?"}`;
+      const up = projectById(s, Number(a.upstream))?.name ?? `#${a.upstream}`;
+      const down = projectById(s, Number(a.downstream))?.name ?? `#${a.downstream}`;
       return { ...base, tone: "info", icon: "link", title: `${down} now depends on ${up}` };
     }
   }
@@ -164,12 +143,16 @@ function useActivityItems(limit: number): FeedItem[] {
   }, [history, snapshot, queuedKeys, playedAt, events, limit]);
 }
 
-export function ActivityList({ variant = "compact", limit = 60 }: { variant?: "compact" | "full"; limit?: number }) {
+/**
+ * Newest first. The list is a polite live region for additions, so screen-reader users hear each step of a
+ * cascade as it lands without leaving their place.
+ */
+export function ActivityList({ variant = "compact", limit = 60, label = "Activity" }: { variant?: "compact" | "full"; limit?: number; label?: string }) {
   const items = useActivityItems(limit);
   if (!items.length) return <p className="px-5 py-8 text-center text-sm text-zinc-500">No activity yet.</p>;
 
   return (
-    <ul className={variant === "full" ? "divide-y divide-zinc-100" : "space-y-px py-1"}>
+    <ul aria-label={label} aria-live="polite" aria-relevant="additions" className={variant === "full" ? "divide-y divide-zinc-100" : "space-y-px py-1"}>
       <AnimatePresence initial={false}>
         {items.map((it) => (
           <motion.li
@@ -180,8 +163,8 @@ export function ActivityList({ variant = "compact", limit = 60 }: { variant?: "c
             transition={{ duration: 0.2 }}
             className={variant === "full" ? "flex items-start gap-4 px-5 py-3" : "flex items-start gap-3 px-4 py-2"}
           >
-            {variant === "full" && <span className="w-16 shrink-0 pt-1 font-mono text-xs text-zinc-400">{clockTime(it.ts)}</span>}
-            <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ring-1 ${TONE[it.tone]}`}>
+            {variant === "full" && <span className="w-16 shrink-0 pt-1 font-mono text-xs text-zinc-500">{clockTime(it.ts)}</span>}
+            <span aria-hidden="true" className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ring-1 ${TONE[it.tone]}`}>
               <Icon name={it.icon} className="h-3.5 w-3.5" />
             </span>
             <div className="min-w-0 flex-1">
@@ -189,7 +172,7 @@ export function ActivityList({ variant = "compact", limit = 60 }: { variant?: "c
               {it.detail && <div className="truncate text-xs leading-5 text-zinc-500">{it.detail}</div>}
               {(it.txHash || it.links?.length || variant === "compact") && (
                 <div className="flex flex-wrap items-center gap-x-3 text-xs leading-5">
-                  {variant === "compact" && <span className="text-zinc-400">{clockTime(it.ts)}</span>}
+                  {variant === "compact" && <span className="text-zinc-500">{clockTime(it.ts)}</span>}
                   <TxLink hash={it.txHash} />
                   {it.links?.map((lk) => (
                     <ExternalLink key={lk.href} href={lk.href}>
@@ -210,7 +193,7 @@ export function AdapterStatus() {
   const { connected } = useAdapterEvents();
   return (
     <span className={`flex items-center gap-1.5 text-xs ${connected ? "text-emerald-700" : "text-zinc-500"}`}>
-      <span className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-zinc-300"}`} />
+      <Dot className={`h-1.5 w-1.5 ${connected ? "bg-emerald-500" : "bg-zinc-300"}`} />
       {connected ? "Live" : "Adapter offline"}
     </span>
   );

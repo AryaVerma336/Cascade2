@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { Button, Card, Hint, Label, Notice, inputCls } from "@/components/ui";
+import { Button, Card, FieldError, Hint, Label, Notice, inputCls } from "@/components/ui";
 import {
   DEFAULT_PRESET_ID,
   ESTIMATOR_DEFAULTS,
@@ -23,10 +23,11 @@ const toValues = (v: EstimatorInput): Values => ({
   urgencyPct: String(v.urgencyPct),
 });
 
-const FIELDS: { field: Field; label: string; unit: string; prefix?: boolean }[] = [
-  { field: "hours", label: "Estimated hours", unit: "h" },
-  { field: "ratePerHour", label: "Hourly rate", unit: "₹", prefix: true },
-  { field: "urgencyPct", label: "Urgency premium", unit: "%" },
+/** `unit` is drawn inside the input (hidden from screen readers); `spokenUnit` is read with the label instead. */
+const FIELDS: { field: Field; label: string; unit: string; spokenUnit: string; prefix?: boolean }[] = [
+  { field: "hours", label: "Estimated hours", unit: "h", spokenUnit: "hours" },
+  { field: "ratePerHour", label: "Hourly rate", unit: "₹", spokenUnit: "rupees", prefix: true },
+  { field: "urgencyPct", label: "Urgency premium", unit: "%", spokenUnit: "percent" },
 ];
 
 /**
@@ -118,12 +119,15 @@ export function BountyEstimator({ escrowAmount }: { escrowAmount?: bigint }) {
           </div>
 
           <div className="grid grid-cols-1 gap-4 @md:grid-cols-3">
-            {FIELDS.map(({ field, label, unit, prefix }) => {
+            {FIELDS.map(({ field, label, unit, spokenUnit, prefix }) => {
               const id = `${uid}-${field}`;
               const error = result.ok ? undefined : result.errors[field];
               return (
                 <div key={field}>
-                  <Label htmlFor={id}>{label}</Label>
+                  <Label htmlFor={id}>
+                    {label}
+                    <span className="sr-only"> in {spokenUnit}</span>
+                  </Label>
                   <div className="relative">
                     {prefix && <Affix side="left">{unit}</Affix>}
                     <input
@@ -134,17 +138,11 @@ export function BountyEstimator({ escrowAmount }: { escrowAmount?: bigint }) {
                       onChange={(e) => edit(field, e.target.value)}
                       aria-invalid={!!error}
                       aria-describedby={error ? `${id}-error` : undefined}
-                      className={`${inputCls} tabular-nums ${prefix ? "pl-7" : "pr-8"} ${
-                        error ? "border-red-400 focus:border-red-500 focus:ring-red-500" : ""
-                      }`}
+                      className={`${inputCls} tabular-nums ${prefix ? "pl-7" : "pr-8"}`}
                     />
                     {!prefix && <Affix side="right">{unit}</Affix>}
                   </div>
-                  {error && (
-                    <p id={`${id}-error`} className="mt-1.5 text-xs text-red-700">
-                      {error}
-                    </p>
-                  )}
+                  {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
                 </div>
               );
             })}
@@ -166,7 +164,9 @@ export function BountyEstimator({ escrowAmount }: { escrowAmount?: bigint }) {
               </Row>
             </dl>
           ) : (
-            <Notice tone="amber">{result.errors.total ?? "Fix the highlighted inputs to see an estimate."}</Notice>
+            <Notice tone="amber" role="status">
+              {result.errors.total ?? "Fix the highlighted inputs to see an estimate."}
+            </Notice>
           )}
 
           <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
@@ -205,7 +205,7 @@ function Row({ term, detail, strong, children }: { term: string; detail: string;
     <div className={`flex items-baseline justify-between gap-4 px-3.5 py-2 ${strong ? "bg-zinc-50" : ""}`}>
       <dt className="min-w-0">
         <span className={strong ? "font-semibold text-zinc-900" : "text-zinc-700"}>{term}</span>
-        <span className="ml-1.5 text-xs text-zinc-400">{detail}</span>
+        <span className="ml-1.5 text-xs text-zinc-500">{detail}</span>
       </dt>
       <dd className={`shrink-0 tabular-nums ${strong ? "text-sm font-semibold text-zinc-900" : "text-zinc-800"}`}>{children}</dd>
     </div>
@@ -215,7 +215,7 @@ function Row({ term, detail, strong, children }: { term: string; detail: string;
 function Affix({ side, children }: { side: "left" | "right"; children: ReactNode }) {
   return (
     <span
-      aria-hidden
+      aria-hidden="true"
       className={`pointer-events-none absolute inset-y-0 flex items-center text-[13px] text-zinc-500 ${side === "left" ? "left-3" : "right-3"}`}
     >
       {children}
@@ -232,7 +232,7 @@ function Chevron({ open }: { open: boolean }) {
       strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
-      aria-hidden
+      aria-hidden="true"
       className={`h-4 w-4 shrink-0 text-zinc-500 transition-transform ${open ? "rotate-180" : ""}`}
     >
       <path d="m6 9 6 6 6-6" />

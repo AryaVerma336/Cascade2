@@ -6,6 +6,9 @@ import { privateKeyToAddress } from "viem/accounts";
 const ANVIL_ATTESTER: Hex = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // #1
 const ANVIL_RELAYER: Hex = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"; // #2
 const ANVIL_DEMO_SECRET = "anvil-demo";
+const DEFAULT_PORT = 8787;
+const DEFAULT_ANVIL_RPC_URL = "http://127.0.0.1:8545";
+const DEFAULT_CORS_ORIGINS = "http://localhost:3000";
 
 export interface Config {
   chain: ChainName;
@@ -46,6 +49,16 @@ function hexKey(env: Env, name: string, anvilDefault: Hex, isAnvil: boolean): He
   return v as Hex;
 }
 
+/** ADAPTER_PORT, else PORT (set by hosts such as Railway), else 8787. */
+function port(env: Env): number {
+  const name = setting(env.ADAPTER_PORT) !== undefined ? "ADAPTER_PORT" : "PORT";
+  const raw = setting(env[name]);
+  if (raw === undefined) return DEFAULT_PORT;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65_535) throw new Error(`${name} must be a whole number from 1 to 65535, got "${raw}"`);
+  return n;
+}
+
 function secret(env: Env, name: string, isAnvil: boolean): string | undefined {
   const v = setting(env[name]);
   if (v && !isAnvil && v.length < MIN_SECRET_LEN) {
@@ -61,7 +74,7 @@ export function loadConfig(env: Env = process.env, deploymentFor: (chainId: numb
   const isAnvil = chain === "anvil";
   const chainId = CHAIN_IDS[chain];
 
-  const rpcUrl = isAnvil ? (setting(env.ANVIL_RPC_URL) ?? "http://127.0.0.1:8545") : setting(env.SEPOLIA_RPC_URL);
+  const rpcUrl = isAnvil ? (setting(env.ANVIL_RPC_URL) ?? DEFAULT_ANVIL_RPC_URL) : setting(env.SEPOLIA_RPC_URL);
   if (!rpcUrl || rpcUrl.includes("<")) throw new Error("SEPOLIA_RPC_URL is required when CHAIN=sepolia (replace the placeholder)");
 
   const attesterKey = hexKey(env, "ATTESTER_PRIVATE_KEY", ANVIL_ATTESTER, isAnvil);
@@ -74,8 +87,11 @@ export function loadConfig(env: Env = process.env, deploymentFor: (chainId: numb
     chain,
     chainId,
     rpcUrl,
-    port: Number(env.ADAPTER_PORT ?? env.PORT ?? 8787),
-    corsOrigins: (env.CORS_ORIGINS ?? "http://localhost:3000").split(",").map((s) => s.trim()).filter(Boolean),
+    port: port(env),
+    corsOrigins: (setting(env.CORS_ORIGINS) ?? DEFAULT_CORS_ORIGINS)
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
     attesterKey,
     relayerKey,
     webhookSecret: secret(env, "GITHUB_WEBHOOK_SECRET", isAnvil),

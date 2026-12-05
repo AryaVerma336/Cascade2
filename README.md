@@ -5,7 +5,7 @@
 ![Solidity 0.8.24](https://img.shields.io/badge/Solidity-0.8.24-363636?logo=solidity)
 ![Built with Foundry](https://img.shields.io/badge/built%20with-Foundry-FFDB1C)
 ![Next.js 15](https://img.shields.io/badge/Next.js-15.5-black?logo=next.js)
-![Tests: 168 passing](https://img.shields.io/badge/tests-168%20passing-brightgreen)
+![Tests: 309 passing](https://img.shields.io/badge/tests-309%20passing-brightgreen)
 ![Contract line coverage: 100%](https://img.shields.io/badge/contract%20line%20coverage-100%25-brightgreen)
 
 Cascade lets open-source projects publish **escrow-backed WHEN / IF / THEN commitments**. A verified GitHub event, such as an upstream project publishing a critical release, triggers them on-chain. Maintainers approve the contributor's fix on-chain, the contract pays out from escrow, and that payout can **trigger other commitments in the same transaction**.
@@ -591,14 +591,14 @@ Workspace scripts: `web` has `dev`, `build`, `start`, `lint`, `typecheck` and `t
 
 ## Testing and quality
 
-**168 automated tests pass**, and CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of them on every push to `main` and on every pull request.
+**309 automated tests pass**, and CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of them on every push to `main` and on every pull request.
 
 | Suite | Runner | Tests | What it covers |
 |---|---|---|---|
 | Contracts | Foundry `forge test` | 83 in 9 suites | Each contract's state machine and validation; the official scenario end to end; cascade depth, cycles and fan-out; severity filtering; expiry and refunds; M-of-N oracle signatures and replay; a TypeScript ↔ Solidity EIP-712 golden vector; the deploy scripts' dev-key guard; a 256-run fuzz test and an invariant campaign (2 invariants, 128 runs × 40 calls) proving escrow is conserved |
-| Adapter | vitest | 43 | Webhook HMAC verification (bad, missing and tampered signatures); release normalisation from real GitHub payload fixtures; de-duplication; EIP-712 signer against the golden vector; `/simulate` auth; config guards (dev keys, attester ≠ relayer); SSE replay |
-| Web | vitest | 37 | Bounty Estimator: defaults, presets, rounding, integer-paise arithmetic, input validation, INR formatting, independence from the on-chain escrow |
-| Shared | vitest | 5 | EIP-712 type string matches the field list; deterministic trigger keys; Anvil dev-address list |
+| Adapter | vitest | 51 | Webhook HMAC verification (bad, missing and tampered signatures); release normalisation from real GitHub payload fixtures; de-duplication; EIP-712 signer against the golden vector; `/simulate` auth and input validation (`projectId`, severity, version length); request body limits (413); config guards (dev keys, attester ≠ relayer, port range); SSE replay |
+| Web | vitest | 157 in 9 files | Bounty Estimator (defaults, presets, rounding, integer-paise arithmetic, input validation, INR formatting, independence from the on-chain escrow); plain-English rule wording, USDC amounts and deadlines; the commitment lifecycle steps; builder drafts, defaults and submit checks; graph layout (layers, cycles, cascade edges); ecosystem totals and open bounties; URL safety (only http(s) links render) and GitHub PR parsing; commitment-id parsing; the JSON fetch helper's error handling; SSE message parsing |
+| Shared | vitest | 18 | EIP-712 type string matches the field list; deterministic trigger keys; enum names; explorer links; deployment lookups; Anvil dev-address list; `describeError` for contract reverts, wallet rejections and viem errors |
 
 **Solidity coverage** of `contracts/src` (`forge coverage --report summary --no-match-coverage "(script|test)/"`):
 
@@ -620,6 +620,8 @@ The one uncovered branch is the defensive check `if (!c.condition.requiresClaim)
 | Contracts | `forge fmt --check`, `forge lint`, `forge build --sizes`, `forge test`, coverage (posted to the job summary) |
 | TypeScript | `pnpm install --frozen-lockfile`, `pnpm typecheck` (shared, adapter, web), the vitest suites, `pnpm --filter web lint`, `pnpm --filter web build` |
 | End to end | Starts Anvil, then `pnpm deploy:local`, `pnpm seed` and `pnpm scenario`, and asserts with `cast` that the contributor ends with exactly 750 MockUSDC |
+
+The web lint adds the strict `eslint-plugin-jsx-a11y` rule set (accessibility) to Next.js's rules, plus `eqeqeq`, `no-nested-ternary`, `prefer-const` and a ban on non-null assertions.
 
 `forge build --sizes` puts `CommitmentEngine` at 10,461 bytes of runtime code, 14,115 bytes under the EIP-170 limit. `forge lint` covers `contracts/src`; its three exclusions are explained in [contracts/foundry.toml](contracts/foundry.toml).
 

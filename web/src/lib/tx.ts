@@ -1,8 +1,9 @@
 "use client";
 
+import { describeError } from "@cascade/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
-import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError, type Hex, type PublicClient } from "viem";
+import type { Hex, PublicClient } from "viem";
 import { usePublicClient } from "wagmi";
 
 export type TxPhase = "idle" | "signing" | "pending" | "confirmed" | "error";
@@ -13,22 +14,13 @@ export interface TxState {
   error?: string;
 }
 
-/** Short, human error text: custom error name for reverts, "Rejected in wallet" for user rejections. */
-export function txErrorMessage(err: unknown): string {
-  if (err instanceof BaseError) {
-    if (err.walk((e) => e instanceof UserRejectedRequestError)) return "Rejected in wallet";
-    const revert = err.walk((e) => e instanceof ContractFunctionRevertedError);
-    if (revert instanceof ContractFunctionRevertedError) {
-      return `Contract reverted: ${revert.data?.errorName ?? revert.reason ?? "unknown reason"}`;
-    }
-    return err.shortMessage;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
+/** Long enough for a congested Sepolia block; Anvil confirms instantly. */
+const RECEIPT_TIMEOUT_MS = 180_000;
 
 /**
  * Drives the Sepolia-friendly UX for one transaction: signing → pending (hash known) → confirmed.
- * `send` should call writeContractAsync and return the hash.
+ * `send` should call writeContractAsync and return the hash. Resolves with the receipt, or undefined
+ * after a failure (the error is kept in the state for <TxStatus>).
  */
 export function useTxFlow() {
   const client = usePublicClient() as PublicClient | undefined;
@@ -40,15 +32,16 @@ export function useTxFlow() {
       setState({ phase: "signing", label });
       let hash: Hex | undefined;
       try {
+        if (!client) throw new Error("Not connected to the chain yet: check the RPC URL and try again");
         hash = await send();
         setState({ phase: "pending", label, hash });
-        const receipt = await client!.waitForTransactionReceipt({ hash, timeout: 180_000 });
+        const receipt = await client.waitForTransactionReceipt({ hash, timeout: RECEIPT_TIMEOUT_MS });
         if (receipt.status !== "success") throw new Error("Transaction reverted on-chain");
         setState({ phase: "confirmed", label, hash });
         void qc.invalidateQueries();
         return receipt;
       } catch (err) {
-        setState({ phase: "error", label, hash, error: txErrorMessage(err) });
+        setState({ phase: "error", label, hash, error: describeError(err) });
         return undefined;
       }
     },

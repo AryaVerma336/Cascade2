@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { eventOracleAbi, getSeed, oracleDomainSeparator } from "@cascade/shared";
+import { describeError, eventOracleAbi, getSeed, oracleDomainSeparator } from "@cascade/shared";
 import { config as loadEnv } from "dotenv";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { loadConfig } from "./config";
 import { createEventBus } from "./events";
 import { createPipeline } from "./pipeline";
 import { createRepoResolver } from "./registry";
-import { createRelayer, describeError } from "./relayer";
+import { createRelayer } from "./relayer";
 import { createSigner } from "./signer";
 
 // Single root .env shared with the forge scripts. Real env vars (e.g. on Railway) take precedence.

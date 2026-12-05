@@ -12,7 +12,7 @@ export default function ActivityPage() {
       />
       <Card>
         <CardHeader title="Event log" actions={<AdapterStatus />} />
-        <ActivityList variant="full" limit={300} />
+        <ActivityList variant="full" limit={300} label="Event log" />
       </Card>
     </Page>
   );

@@ -3,7 +3,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
-  title: "Cascade",
+  title: { default: "Cascade", template: "%s · Cascade" },
   description: "Escrow-backed commitments between open-source projects, triggered by signed upstream events.",
 };
 

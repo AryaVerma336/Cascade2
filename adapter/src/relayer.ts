@@ -1,6 +1,9 @@
 import { commitmentEngineAbi, eventOracleAbi, type EventAttestation } from "@cascade/shared";
-import { BaseError, ContractFunctionRevertedError, parseEventLogs, type Address, type Hex } from "viem";
+import { parseEventLogs, type Address, type Hex } from "viem";
 import type { Clients } from "./chain";
+
+/** How long to wait for the attest() receipt: generous for a congested Sepolia, instant on Anvil. */
+const RECEIPT_TIMEOUT_MS = 180_000;
 
 export interface RelayResult {
   txHash: Hex;
@@ -14,20 +17,6 @@ export interface Relayer {
   address: Address;
   /** Submit `attest(a, sigs)`. Calls `onPending(hash)` as soon as the tx is broadcast. */
   submit(a: EventAttestation, sigs: Hex[], onPending?: (hash: Hex) => void): Promise<RelayResult>;
-}
-
-/** Turns viem errors into a short, human message (custom error name if the contract reverted). */
-export function describeError(err: unknown): string {
-  if (err instanceof BaseError) {
-    const revert = err.walk((e) => e instanceof ContractFunctionRevertedError);
-    if (revert instanceof ContractFunctionRevertedError) {
-      const name = revert.data?.errorName ?? revert.reason ?? "reverted";
-      const args = revert.data?.args?.length ? `(${revert.data.args.map(String).join(", ")})` : "";
-      return `contract reverted: ${name}${args}`;
-    }
-    return err.shortMessage;
-  }
-  return err instanceof Error ? err.message : String(err);
 }
 
 /**
@@ -56,7 +45,7 @@ export function createRelayer({ publicClient, walletClient }: Clients, oracle: A
         const txHash = await walletClient.writeContract(request);
         onPending?.(txHash);
 
-        const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 180_000 });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: RECEIPT_TIMEOUT_MS });
         if (receipt.status !== "success") throw new Error(`attest tx ${txHash} reverted on-chain`);
 
         const logs = parseEventLogs({ abi: [...eventOracleAbi, ...commitmentEngineAbi], logs: receipt.logs });

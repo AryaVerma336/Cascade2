@@ -1,8 +1,17 @@
+import { describeError } from "@cascade/shared";
 import { Webhooks } from "@octokit/webhooks";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { isAttestableRelease, releaseToAttestation } from "./normalize";
 import type { Pipeline } from "./pipeline";
 import type { RepoResolver } from "./registry";
+
+/**
+ * Release payloads are a few KB; even a release body at GitHub's 125,000-character limit stays under this cap.
+ * The cap stops an unauthenticated caller from making the adapter buffer an arbitrarily large body before
+ * the signature check.
+ */
+export const WEBHOOK_BODY_LIMIT_BYTES = 1024 * 1024;
 
 /** Bounded in-memory set of processed GitHub delivery ids (GitHub may redeliver). */
 export class DeliveryDedupe {
@@ -38,7 +47,12 @@ export function webhookRoutes(deps: WebhookDeps): Hono {
   const verifier = deps.webhookSecret ? new Webhooks({ secret: deps.webhookSecret }) : undefined;
   const dedupe = deps.dedupe ?? new DeliveryDedupe();
 
-  app.post("/github", async (c) => {
+  const limit = bodyLimit({
+    maxSize: WEBHOOK_BODY_LIMIT_BYTES,
+    onError: (c) => c.json({ ok: false, error: `payload exceeds ${WEBHOOK_BODY_LIMIT_BYTES} bytes` }, 413),
+  });
+
+  app.post("/github", limit, async (c) => {
     if (!verifier) return c.json({ ok: false, error: "webhook disabled: set GITHUB_WEBHOOK_SECRET" }, 503);
 
     const body = await c.req.text();
@@ -69,7 +83,7 @@ export function webhookRoutes(deps: WebhookDeps): Hono {
       projectId = await deps.resolver.resolve(payload.repository.html_url);
     } catch (err) {
       // Chain unreachable: tell GitHub it failed so the delivery can be retried.
-      return c.json({ ok: false, error: `registry lookup failed: ${(err as Error).message}` }, 502);
+      return c.json({ ok: false, error: `registry lookup failed: ${describeError(err)}` }, 502);
     }
     if (projectId === undefined) {
       return c.json({ ok: true, ignored: `repo not registered: ${payload.repository.html_url}` });

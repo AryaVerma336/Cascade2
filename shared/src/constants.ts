@@ -51,6 +51,8 @@ export type ClaimStatus = (typeof ClaimStatus)[keyof typeof ClaimStatus];
 export const MAX_DEPTH = 3;
 export const MAX_SUBSCRIBERS = 10;
 export const USDC_DECIMALS = 6;
+/** MockUSDC.MAX_MINT_PER_CALL: the faucet's per-call cap, 100,000 USDC in base units. */
+export const MOCK_USDC_MAX_MINT = 100_000n * 10n ** BigInt(USDC_DECIMALS);
 
 /** Reverse lookup: numeric enum value → name (for UI labels / logs). */
 export function enumName<T extends Record<string, number>>(e: T, value: number): keyof T | undefined {

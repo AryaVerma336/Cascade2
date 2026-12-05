@@ -1,7 +1,7 @@
 import { commitmentEngineAbi, eventOracleAbi, projectRegistryAbi, type Deployment } from "@cascade/shared";
-import type { Address, Hex, PublicClient } from "viem";
+import type { AbiEvent, Address, Hex, PublicClient } from "viem";
 
-const WANTED_EVENTS = [
+const WANTED = new Set([
   "EventAttested",
   "CommitmentCreated",
   "CommitmentTriggered",
@@ -12,27 +12,31 @@ const WANTED_EVENTS = [
   "CommitmentRefunded",
   "ProjectRegistered",
   "DependencyAdded",
-] as const;
-
-export type EventName = (typeof WANTED_EVENTS)[number];
-const WANTED = new Set<string>(WANTED_EVENTS);
-
-const ALL_ABI_ITEMS = [...projectRegistryAbi, ...eventOracleAbi, ...commitmentEngineAbi] as const;
-type AbiItem = (typeof ALL_ABI_ITEMS)[number];
-type CascadeEventAbi = Extract<AbiItem, { type: "event" }>;
-
-function isWantedEvent(item: AbiItem): item is CascadeEventAbi {
-  return item.type === "event" && WANTED.has(item.name);
-}
+]);
 
 /** Every Cascade event the UI cares about, across registry + oracle + engine. */
-export const CASCADE_EVENTS = ALL_ABI_ITEMS.filter(isWantedEvent);
+export const CASCADE_EVENTS = (
+  [...projectRegistryAbi, ...eventOracleAbi, ...commitmentEngineAbi] as readonly { type: string; name?: string }[]
+).filter((x) => x.type === "event" && WANTED.has(x.name ?? "")) as unknown as AbiEvent[];
+
+export type EventName =
+  | "EventAttested"
+  | "CommitmentCreated"
+  | "CommitmentTriggered"
+  | "ClaimSubmitted"
+  | "ClaimApproved"
+  | "ClaimRejected"
+  | "CommitmentExecuted"
+  | "CommitmentRefunded"
+  | "ProjectRegistered"
+  | "DependencyAdded";
 
 /** A decoded, normalised on-chain log. */
 export interface ChainLog {
   key: string;
   eventName: EventName;
-  args: Record<string, unknown>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  args: Record<string, any>;
   blockNumber: bigint;
   logIndex: number;
   txHash: Hex;
@@ -43,44 +47,38 @@ export function cascadeAddresses(d: Deployment): Address[] {
   return [d.projectRegistry, d.eventOracle, d.commitmentEngine];
 }
 
-type RawCascadeLog = {
-  eventName: EventName;
-  args?: Record<string, unknown>;
-  blockNumber: bigint;
-  logIndex: number;
-  transactionHash: Hex;
+/** The fields of a viem log decoded with CASCADE_EVENTS that we keep (pending logs have null positions). */
+export interface DecodedLog {
+  eventName?: string;
+  args?: unknown;
+  blockNumber: bigint | null;
+  logIndex: number | null;
+  transactionHash: Hex | null;
   address: Address;
-};
-
-function isRawCascadeLog(value: unknown): value is RawCascadeLog {
-  if (!value || typeof value !== "object") return false;
-  const log = value as Record<string, unknown>;
-  return (
-    typeof log.eventName === "string" &&
-    WANTED.has(log.eventName) &&
-    typeof log.blockNumber === "bigint" &&
-    typeof log.logIndex === "number" &&
-    typeof log.transactionHash === "string" &&
-    /^0x[\da-f]{64}$/i.test(log.transactionHash) &&
-    typeof log.address === "string" &&
-    /^0x[\da-f]{40}$/i.test(log.address) &&
-    (log.args === undefined || (typeof log.args === "object" && log.args !== null && !Array.isArray(log.args)))
-  );
 }
 
-export function normalizeLogs(logs: readonly unknown[]): ChainLog[] {
-  return logs
-    .filter(isRawCascadeLog)
-    .map((log) => ({
-      key: `${log.transactionHash}-${log.logIndex}`,
-      eventName: log.eventName,
-      args: log.args ?? {},
-      blockNumber: log.blockNumber,
-      logIndex: log.logIndex,
-      txHash: log.transactionHash,
-      address: log.address,
-    }))
-    .sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1));
+/** On-chain order: by block, then by position in the block. */
+function byChainOrder(a: ChainLog, b: ChainLog): number {
+  if (a.blockNumber !== b.blockNumber) return a.blockNumber < b.blockNumber ? -1 : 1;
+  return a.logIndex - b.logIndex;
+}
+
+/** Keeps mined logs of the events we track, in on-chain order, with a stable key per log. */
+export function normalizeLogs(logs: readonly DecodedLog[]): ChainLog[] {
+  const kept: ChainLog[] = [];
+  for (const l of logs) {
+    if (!l.eventName || !WANTED.has(l.eventName) || l.blockNumber === null || l.transactionHash === null) continue;
+    kept.push({
+      key: `${l.transactionHash}-${l.logIndex}`,
+      eventName: l.eventName as EventName,
+      args: (l.args ?? {}) as ChainLog["args"],
+      blockNumber: l.blockNumber,
+      logIndex: Number(l.logIndex),
+      txHash: l.transactionHash,
+      address: l.address,
+    });
+  }
+  return kept.sort(byChainOrder);
 }
 
 /** Full history since the deploy block (oldest first), plus block timestamps (unix s). */
@@ -101,32 +99,11 @@ export async function loadHistory(
 }
 
 /** Logs mentioning commitment `id` (as the indexed `id` arg of engine events). */
-export function logsForCommitment(logs: ChainLog[], id: number): ChainLog[] {
-  if (!Number.isSafeInteger(id) || id < 0) return [];
-  const targetId = BigInt(id);
-  return logs.filter((log) => {
-    const eventId = log.args.id;
-    return typeof eventId === "bigint" ? eventId === targetId : typeof eventId === "number" && eventId === id;
-  });
+export function logsForCommitment(logs: readonly ChainLog[], id: number): ChainLog[] {
+  return logs.filter((l) => l.args.id !== undefined && Number(l.args.id) === id);
 }
 
-export function logArgNumber(log: ChainLog, name: string): number | undefined {
-  const value = log.args[name];
-  if (typeof value === "number") return Number.isSafeInteger(value) ? value : undefined;
-  if (typeof value === "bigint" && value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)) {
-    return Number(value);
-  }
-  return undefined;
-}
-
-export function logArgBigInt(log: ChainLog, name: string): bigint | undefined {
-  const value = log.args[name];
-  if (typeof value === "bigint") return value;
-  if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
-  return undefined;
-}
-
-export function logArgString(log: ChainLog, name: string): string | undefined {
-  const value = log.args[name];
-  return typeof value === "string" ? value : undefined;
+/** The EventAttested log for `eventId`: the signed upstream release behind a CommitmentTriggered `cause`. */
+export function attestationFor(logs: readonly ChainLog[], eventId: unknown): ChainLog | undefined {
+  return logs.find((l) => l.eventName === "EventAttested" && l.args.eventId === eventId);
 }
